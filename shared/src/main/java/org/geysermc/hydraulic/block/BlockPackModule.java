@@ -1,5 +1,6 @@
 package org.geysermc.hydraulic.block;
 
+import org.geysermc.pack.converter.util.JsonMappings;
 import com.google.auto.service.AutoService;
 import net.kyori.adventure.key.Key;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
@@ -215,6 +216,7 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
     private void postProcess(@NotNull PackPostProcessContext<BlockPackModule> context) {
         ResourcePack assets = context.javaResourcePack();
         BedrockResourcePack bedrockPack = context.bedrockResourcePack();
+        JsonMappings textureMappings = JsonMappings.getMapping("textures");
 
         for (Texture texture : assets.textures()) {
             Key key = texture.key();
@@ -223,7 +225,20 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
             if (value.startsWith("block/")) {
                 String cleanPath = value.replace("block/", "").replace(".png", "");
 
-                String outputLoc = String.format(Constants.BEDROCK_TEXTURE_LOCATION, "blocks/" + context.mod().id() + "/" + cleanPath).replace(".png", "");
+                // The pack converter renames textures whose path matches a vanilla Java texture to the
+                // Bedrock vanilla name (block/orange_concrete -> concrete_orange), regardless of namespace.
+                // Point the terrain entry at the file that is actually written, otherwise the texture is missing.
+                String filePath = cleanPath;
+                List<String> mapped = textureMappings.map(value.replace(".png", ""));
+                if (!mapped.isEmpty() && mapped.getFirst().startsWith("block/")) {
+                    String first = mapped.getFirst();
+                    String mappedPath = first.substring(first.indexOf('/') + 1);
+                    if (!mappedPath.isEmpty()) {
+                        filePath = mappedPath;
+                    }
+                }
+
+                String outputLoc = String.format(Constants.BEDROCK_TEXTURE_LOCATION, "blocks/" + context.mod().id() + "/" + filePath).replace(".png", "");
                 String id = key.namespace() + ":" + cleanPath;
                 bedrockPack.addBlockTexture(id, outputLoc);
 
