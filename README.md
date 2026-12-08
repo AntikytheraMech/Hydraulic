@@ -13,8 +13,8 @@
 > carries a few local changes needed by [custom-block-mod](https://github.com/AntikytheraMech/custom-block-mod):
 > block terrain texture paths, distance visibility of solid/porous blocks, a new converted-pack UUID per Hydraulic build,
 > block geometry kept inside the Bedrock base cell, up to 16 collision boxes per block state, and Laser Bridges
-> geometry/collision shapes. The history of this fork starts at a single snapshot commit; the original upstream history
-> is not included here.
+> geometry/collision shapes. The changes are six commits on branch `custom-block-mod` (the default branch of this fork), based on
+> upstream commit `7fc1edb` ("Pass block light emission through"); they were not rebased onto the newer upstream `master`.
 
 ---
 
