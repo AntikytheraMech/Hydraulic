@@ -83,6 +83,24 @@ public class PackUtil {
         return keys;
     }
 
+    private static volatile String converterId = "";
+
+    /**
+     * Identifies the Hydraulic build that converts the packs. Bedrock clients cache resource packs by uuid + version,
+     * so a pack converted by a different Hydraulic build must not reuse the uuid of the previous conversion: otherwise
+     * clients keep the stale cached pack (old geometry/textures) while the server sends the new block definitions.
+     */
+    public static void converterId(String id) {
+        converterId = id == null ? "" : id;
+    }
+
+    /**
+     * The uuid of the pack generated for a mod: changes when the mod files OR the converting Hydraulic build change.
+     */
+    public static UUID getPackUUID(Collection<Path> modRoots) {
+        return UUID.nameUUIDFromBytes((getModUUID(modRoots) + "/" + converterId).getBytes(StandardCharsets.UTF_8));
+    }
+
     public static UUID getModUUID(Collection<Path> modRoots) {
         final HashingOutputStream hos = new HashingOutputStream(Hashing.murmur3_128(), OutputStream.nullOutputStream());
         try (Stream<Path> stream = modRoots.parallelStream()) {

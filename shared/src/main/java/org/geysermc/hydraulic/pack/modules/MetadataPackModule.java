@@ -46,7 +46,7 @@ public class MetadataPackModule implements AssetExtractor<ModInfo>, AssetConvert
         Header header = manifest.header();
 
         // Generate the pack uuid from the mod file
-        String packUuid = PackUtil.getModUUID(mod.roots()).toString();
+        String packUuid = PackUtil.getPackUUID(mod.roots()).toString();
         header.uuid(packUuid);
 
         // Generate module uuid based on type

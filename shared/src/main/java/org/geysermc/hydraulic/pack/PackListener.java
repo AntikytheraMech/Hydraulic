@@ -67,6 +67,7 @@ public class PackListener {
         // Check if hydraulic has updated since the last pack conversion
         // This is so we can regenerate packs on update in case the pack generation logic has changed
         ModInfo hydraulicMod = this.hydraulic.mod(Constants.MOD_ID);
+        PackUtil.converterId(PackUtil.getModUUID(hydraulicMod.roots()).toString());
         boolean hydraulicUpdated = checkNeedsConversion(hydraulicMod, this.hydraulic.modStorage(hydraulicMod).pack());
 
         if (hydraulicUpdated) {
@@ -146,7 +147,7 @@ public class PackListener {
             return true;
         }
 
-        String modUUID = PackUtil.getModUUID(mod.roots()).toString();
+        String modUUID = PackUtil.getPackUUID(mod.roots()).toString();
 
         return !modUUID.equals(packUUID);
     }
