@@ -333,9 +333,13 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
             String renderMethod = renderMethods.getOrDefault(blockLocation.toString(), "opaque");
             boolean fluid = block instanceof LiquidBlock;
 
+            boolean laserBlock = blockLocation.getNamespace().equals("laserbridges");
+            boolean poweredLaser = laserBlock && (blockLocation.getPath().equals("laser_block_powered")
+                    || blockLocation.getPath().equals("laser_fence_powered"));
+
             // Calculate the base selection and collision boxes for the block
-            BoxComponent baseSelectionBox = createBoxComponent(defaultState.getShape(new SingletonBlockGetter(defaultState), BlockPos.ZERO), 0, 0, true);
-            BoxComponent baseCollisionBox = createBoxComponent(defaultState.getCollisionShape(new SingletonBlockGetter(defaultState), BlockPos.ZERO), 0, 0, false);
+            BoxComponent baseSelectionBox = createBoxComponent(defaultState.getShape(new SingletonBlockGetter(defaultState), BlockPos.ZERO), 0, 0, true, poweredLaser);
+            BoxComponent baseCollisionBox = createBoxComponent(defaultState.getCollisionShape(new SingletonBlockGetter(defaultState), BlockPos.ZERO), 0, 0, false, poweredLaser);
 
             List<CustomBlockPermutation> permutations = new ArrayList<>();
             CustomBlockComponents.Builder baseComponentBuilder = CustomBlockComponents.builder();
@@ -404,8 +408,8 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
                 }
 
                 // Override the base boxes if this state differs
-                BoxComponent selectionBox = createBoxComponent(state.getShape(new SingletonBlockGetter(state), BlockPos.ZERO), rotX, rotY, true);
-                BoxComponent collisionBox = createBoxComponent(state.getCollisionShape(new SingletonBlockGetter(state), BlockPos.ZERO), rotX, rotY, false);
+                BoxComponent selectionBox = createBoxComponent(state.getShape(new SingletonBlockGetter(state), BlockPos.ZERO), rotX, rotY, true, poweredLaser);
+                BoxComponent collisionBox = createBoxComponent(state.getCollisionShape(new SingletonBlockGetter(state), BlockPos.ZERO), rotX, rotY, false, poweredLaser);
                 if (!selectionBox.equals(baseSelectionBox)) {
                     componentsBuilder.selectionBox(selectionBox);
                 }
@@ -537,17 +541,20 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
                         .stateGroupId(blockId)
                         .pistonBehavior(pistonBehavior.name());
 
-                /*
-                List<AABB> aabbs = collisionShape.toAabbs();
-                JavaBoundingBox[] bbs = new JavaBoundingBox[aabbs.size()];
-                for (int i = 0; i < aabbs.size(); i++) {
-                    AABB aabb = aabbs.get(i);
-                    bbs[i] = new JavaBoundingBox(aabb.minX, aabb.minY, aabb.minZ, aabb.maxX, aabb.maxY, aabb.maxZ);
+                // Geyser needs the original world-space shape to reconcile Bedrock movement.
+                // Keep existing registrations for blocks outside this fix.
+                if (laserBlock) {
+                    var shape = state.getCollisionShape(new SingletonBlockGetter(state), BlockPos.ZERO);
+                    javaBlockStateBuilder.collision(shape.toAabbs().stream()
+                            .map(box -> {
+                                Vec3 center = box.getCenter();
+                                return new JavaBoundingBox(center.x(), center.y(), center.z(),
+                                        box.getXsize(), box.getYsize(), box.getZsize());
+                            })
+                            .toArray(JavaBoundingBox[]::new));
+                } else {
+                    javaBlockStateBuilder.collision(new JavaBoundingBox[0]);
                 }
-
-                javaBlockStateBuilder.collision(bbs);
-                 */
-                javaBlockStateBuilder.collision(new JavaBoundingBox[0]); // TODO
 
                 event.registerOverride(javaBlockStateBuilder.build(), customBlockState);
             }
@@ -924,9 +931,10 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
      * @param rotY the variant Y rotation in degrees
      * @param selection whether this is a selection box. Selection boxes need the X axis mirrored and must
      *                  stay within the block, while collision boxes can go up to 1.5 blocks tall (e.g. walls)
+     * @param poweredLaser whether to expand the laser's near-zero thickness for Bedrock
      * @return the box component
      */
-    private static BoxComponent createBoxComponent(VoxelShape shape, int rotX, int rotY, boolean selection) {
+    private static BoxComponent createBoxComponent(VoxelShape shape, int rotX, int rotY, boolean selection, boolean poweredLaser) {
         if (shape.isEmpty()) {
             return BoxComponent.emptyBox();
         }
@@ -938,7 +946,7 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
         float maxY = -5;
         float maxZ = -5;
         for (AABB worldBox : shape.toAabbs()) {
-            AABB boundingBox = unrotate(worldBox, rotX, rotY);
+            AABB boundingBox = unrotate(poweredLaser ? thickenLaser(worldBox) : worldBox, rotX, rotY);
             double offsetX = boundingBox.getXsize() * 0.5;
             double offsetY = boundingBox.getYsize() * 0.5;
             double offsetZ = boundingBox.getZsize() * 0.5;
@@ -968,6 +976,16 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
                 16 * (maxY - minY),
                 16 * (maxZ - minZ)
         );
+    }
+
+    private static AABB thickenLaser(AABB box) {
+        double pixel = 1.0 / 16.0;
+        double x = Math.max(0, (pixel - box.getXsize()) / 2);
+        double y = Math.max(0, pixel - box.getYsize());
+        double z = Math.max(0, (pixel - box.getZsize()) / 2);
+        // A horizontal bridge must keep the exact height of its Java walking surface.
+        return new AABB(box.minX - x, box.minY - y, box.minZ - z,
+                box.maxX + x, box.maxY, box.maxZ + z);
     }
 
     private static <T extends Comparable<T>> List<T> defaultFirst(Property<T> property, BlockState state) {

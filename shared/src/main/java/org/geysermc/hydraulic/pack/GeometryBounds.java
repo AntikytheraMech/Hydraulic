@@ -59,10 +59,43 @@ final class GeometryBounds {
         }
         boolean changed = false;
         for (JsonElement geometry : root.getAsJsonObject().getAsJsonArray("minecraft:geometry")) {
-            changed |= fixGeometry(geometry.getAsJsonObject());
+            var model = geometry.getAsJsonObject();
+            var description = model.getAsJsonObject("description");
+            if (description != null && description.has("identifier")
+                    && isPoweredLaser(description.get("identifier").getAsString())) {
+                changed |= thickenLaser(model);
+            }
+            changed |= fixGeometry(model);
         }
         if (changed) {
             Files.writeString(file, GSON.toJson(root));
+        }
+        return changed;
+    }
+
+    private static boolean isPoweredLaser(String id) {
+        return id.equals("geometry.laserbridges.laser_block_powered")
+                || id.equals("geometry.laserbridges.laser_fence_powered");
+    }
+
+    // Java uses a pair of mirrored faces on a plane. Give the Bedrock model one pixel
+    // of thickness on that axis while leaving the existing UVs and face materials intact.
+    private static boolean thickenLaser(JsonObject geometry) {
+        boolean changed = false;
+        for (JsonElement bone : geometry.getAsJsonArray("bones")) {
+            var cubes = bone.getAsJsonObject().getAsJsonArray("cubes");
+            if (cubes == null) continue;
+            for (JsonElement element : cubes) {
+                var cube = element.getAsJsonObject();
+                var size = cube.getAsJsonArray("size");
+                var origin = cube.getAsJsonArray("origin");
+                for (int i = 0; i < 3; i++) {
+                    if (size.get(i).getAsFloat() != 0) continue;
+                    size.set(i, GSON.toJsonTree(1));
+                    origin.set(i, GSON.toJsonTree(origin.get(i).getAsFloat() - 0.5f));
+                    changed = true;
+                }
+            }
         }
         return changed;
     }
