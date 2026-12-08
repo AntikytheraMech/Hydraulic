@@ -20,6 +20,7 @@ import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.geysermc.geyser.api.block.custom.CustomBlockData;
 import org.geysermc.geyser.api.block.custom.CustomBlockPermutation;
@@ -339,7 +340,7 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
 
             // Calculate the base selection and collision boxes for the block
             BoxComponent baseSelectionBox = createBoxComponent(defaultState.getShape(new SingletonBlockGetter(defaultState), BlockPos.ZERO), 0, 0, true, poweredLaser);
-            BoxComponent baseCollisionBox = createBoxComponent(defaultState.getCollisionShape(new SingletonBlockGetter(defaultState), BlockPos.ZERO), 0, 0, false, poweredLaser);
+            List<BoxComponent> baseCollisionBoxes = createCollisionBoxes(defaultState.getCollisionShape(new SingletonBlockGetter(defaultState), BlockPos.ZERO), 0, 0, poweredLaser);
 
             List<CustomBlockPermutation> permutations = new ArrayList<>();
             CustomBlockComponents.Builder baseComponentBuilder = CustomBlockComponents.builder();
@@ -409,12 +410,12 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
 
                 // Override the base boxes if this state differs
                 BoxComponent selectionBox = createBoxComponent(state.getShape(new SingletonBlockGetter(state), BlockPos.ZERO), rotX, rotY, true, poweredLaser);
-                BoxComponent collisionBox = createBoxComponent(state.getCollisionShape(new SingletonBlockGetter(state), BlockPos.ZERO), rotX, rotY, false, poweredLaser);
+                List<BoxComponent> collisionBoxes = createCollisionBoxes(state.getCollisionShape(new SingletonBlockGetter(state), BlockPos.ZERO), rotX, rotY, poweredLaser);
                 if (!selectionBox.equals(baseSelectionBox)) {
                     componentsBuilder.selectionBox(selectionBox);
                 }
-                if (!collisionBox.equals(baseCollisionBox)) {
-                    componentsBuilder.collisionBoxes(collisionBox);
+                if (!collisionBoxes.equals(baseCollisionBoxes)) {
+                    componentsBuilder.collisionBoxes(collisionBoxes);
                 }
 
                 // Override light emission if this state differs
@@ -496,7 +497,7 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
                     .lightEmission(defaultState.getLightEmission())
                     .destructibleByMining(block.defaultDestroyTime() < 0 ? UNBREAKABLE_DESTROY_TIME : block.defaultDestroyTime()) // TODO: Check
                     .selectionBox(baseSelectionBox)
-                    .collisionBoxes(baseCollisionBox);
+                    .collisionBoxes(baseCollisionBoxes);
 
             builder.components(componentsBuilder.build());
 
@@ -976,6 +977,26 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
                 16 * (maxY - minY),
                 16 * (maxZ - minZ)
         );
+    }
+
+    /** Bedrock accepts at most this many collision boxes per block permutation. */
+    private static final int MAX_BEDROCK_COLLISION_BOXES = 16;
+
+    /**
+     * Creates Bedrock collision boxes from a Java shape. A shape made of 2..16 boxes (diagonal staircases,
+     * stairs, L-shapes) keeps every box, so Bedrock players collide with the real shape instead of its
+     * bounding box; larger shapes fall back to the single merged box.
+     */
+    private static List<BoxComponent> createCollisionBoxes(VoxelShape shape, int rotX, int rotY, boolean poweredLaser) {
+        List<AABB> boxes = shape.isEmpty() ? List.of() : shape.toAabbs();
+        if (boxes.size() < 2 || boxes.size() > MAX_BEDROCK_COLLISION_BOXES) {
+            return List.of(createBoxComponent(shape, rotX, rotY, false, poweredLaser));
+        }
+        List<BoxComponent> result = new ArrayList<>(boxes.size());
+        for (AABB box : boxes) {
+            result.add(createBoxComponent(Shapes.create(box), rotX, rotY, false, poweredLaser));
+        }
+        return List.copyOf(result);
     }
 
     private static AABB thickenLaser(AABB box) {
