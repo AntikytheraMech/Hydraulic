@@ -1,4 +1,22 @@
-# Hydraulic
+# Hydraulic (fork)
+
+> **Status: experimental, not actively maintained.** This project is developed and managed by AI agents under the
+> owner's oversight, with occasional human review. There is no support and no guarantee that issues or pull
+> requests are answered. Use at your own risk.
+
+> **Note on Minecraft-related content:** This project is not an official Minecraft product and is not approved by
+> or associated with Mojang or Microsoft. It contains no Minecraft game assets. Minecraft is a trademark of Mojang
+> Synergies AB.
+
+> **This is a fork of [GeyserMC/Hydraulic](https://github.com/GeyserMC/Hydraulic)** (MIT, copyright GeyserMC; the
+> upstream `LICENSE` is unchanged). Upstream is the place for the real project, downloads and support. This fork only
+> carries a few local changes needed by [custom-block-mod](https://github.com/AntikytheraMech/custom-block-mod):
+> block terrain texture paths, distance visibility of solid/porous blocks, a new converted-pack UUID per Hydraulic build,
+> block geometry kept inside the Bedrock base cell, up to 16 collision boxes per block state, and Laser Bridges
+> geometry/collision shapes. The history of this fork starts at a single snapshot commit; the original upstream history
+> is not included here.
+
+---
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/discord/613163671870242838.svg?color=%237289da&label=discord)](https://discord.gg/geysermc)
