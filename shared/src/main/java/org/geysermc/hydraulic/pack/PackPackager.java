@@ -31,6 +31,9 @@ public class PackPackager implements PackageHandler {
             return;
         }
 
+        // Bedrock refuses block geometry without a pixel inside its own cell; fix before zipping
+        GeometryBounds.fix(path);
+
         PackageHandler.ZIP.pack(converter, path, outputPath, logger);
     }
 }
