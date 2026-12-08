@@ -65,6 +65,7 @@ import team.unnamed.creative.model.ModelTexture;
 import team.unnamed.creative.model.ModelTextures;
 import team.unnamed.creative.texture.Texture;
 
+import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -84,6 +85,12 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
     private final Set<String> emptyModels = new HashSet<>();
     private final Set<String> bakedModels = new HashSet<>();
     private final Map<String, String> renderMethods = new HashMap<>();
+    // Block textures with fully transparent pixels; their colour gets bled into those pixels (see postProcess)
+    private final Set<String> cutoutTextures = new HashSet<>();
+    // A cutout texture with at least this share of visible pixels reads as a porous solid (leaves, bushes), not as
+    // sparse detail (plants, blades): vanilla draws such blocks opaque far away instead of dropping them
+    private static final float DENSE_COVERAGE = 0.5f;
+    private final Map<String, Float> textureCoverage = new HashMap<>();
 
     public BlockPackModule() {
         this.listenOn(GeyserDefineCustomBlocksEvent.class, this::onDefineCustomBlocks);
@@ -103,6 +110,10 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
             ImageUtil.Transparency transparency = ImageUtil.transparency(texture.data());
             if (transparency != ImageUtil.Transparency.OPAQUE) {
                 textureTransparency.put(texture.key().toString().replace(".png", ""), transparency);
+            }
+            if (transparency == ImageUtil.Transparency.CUTOUT) {
+                cutoutTextures.add(texture.key().toString().replace(".png", ""));
+                textureCoverage.put(texture.key().toString().replace(".png", ""), ImageUtil.coverage(texture.data()));
             }
         }
 
@@ -134,6 +145,10 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
         for (Block block : blocks) {
             Identifier blockLocation = registry.getKey(block);
             Map<BlockState, Model> stateModels = new HashMap<>();
+            // Whether any state has a solid, fully opaque volume (e.g. the body of a grass layer). Such a volume
+            // must never disappear at a distance, see getRenderMethod
+            boolean opaqueVolume = false;
+            boolean denseVolume = false;
             for (BlockState state : block.getStateDefinition().getPossibleStates()) {
                 ModelDefinition definition = getModel(context, blockLocation, state);
                 if (definition == null) {
@@ -152,10 +167,24 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
 
                 // Skip unit cube models
                 if (isUnitCube(model.parent())) {
+                    Materials.Material cubeMaterial = storage.materials().material(key.toString());
+                    if (cubeMaterial != null) {
+                        List<String> cubeTextures = cubeMaterial.textures().entrySet().stream()
+                                .filter(texture -> !"particle".equals(texture.getKey()))
+                                .map(Map.Entry::getValue)
+                                .toList();
+                        opaqueVolume |= cubeTextures.stream().noneMatch(textureTransparency::containsKey);
+                        denseVolume |= isDense(cubeTextures, textureTransparency);
+                    }
                     continue;
                 }
 
                 Model stitchedModel = new ModelStitcher(context.modelProvider(), model, new PackLogListener(context.logger())).stitch();
+                if (stitchedModel != null) {
+                    Materials.Material stateMaterial = storage.materials().material(key.toString());
+                    opaqueVolume |= hasVolume(stitchedModel, stateMaterial, textures -> textures.stream().noneMatch(textureTransparency::containsKey));
+                    denseVolume |= hasVolume(stitchedModel, stateMaterial, textures -> isDense(textures, textureTransparency));
+                }
 
                 // Track which uvlocked variants get baked geometry (generated in CustomModelConverter)
                 Variant variant = definition.variant();
@@ -164,7 +193,7 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
                 }
 
                 // Check if the model is empty
-                if (!stitchedModel.elements().isEmpty()) {
+                if (stitchedModel == null || !stitchedModel.elements().isEmpty()) {
                     continue;
                 }
 
@@ -172,7 +201,7 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
             }
 
             // Bedrock needs every material instance of a block to share one render method, so pick it across all states
-            renderMethods.put(blockLocation.toString(), getRenderMethod(block, stateModels, storage.materials(), textureTransparency));
+            renderMethods.put(blockLocation.toString(), getRenderMethod(block, stateModels, storage.materials(), textureTransparency, opaqueVolume, denseVolume));
         }
 
         storage.save();
@@ -240,6 +269,18 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
 
                 String outputLoc = String.format(Constants.BEDROCK_TEXTURE_LOCATION, "blocks/" + context.mod().id() + "/" + filePath).replace(".png", "");
                 String id = key.namespace() + ":" + cleanPath;
+
+                // Fill the colour of fully transparent pixels from their visible neighbours (alpha stays 0). alpha_test
+                // still cuts them out up close, but distance-based render methods draw them opaque far away, and
+                // mipmaps average them in: without this they show the black (or random) colour the PNG stores there
+                if (cutoutTextures.contains(key.namespace() + ":" + value.replace(".png", "")) && !texture.hasMetadata()) {
+                    BufferedImage image = ImageUtil.read(texture.data());
+                    byte[] bled = image == null ? null : ImageUtil.toPng(ImageUtil.bleedTransparent(image));
+                    if (bled != null) {
+                        outputLoc = outputLoc + "_bled";
+                        bedrockPack.addExtraFile(bled, outputLoc + ".png");
+                    }
+                }
                 bedrockPack.addBlockTexture(id, outputLoc);
 
                 // If the texture is animated, add it to the flipbook textures
@@ -643,6 +684,47 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
     }
 
     /**
+     * Whether a stitched model has an element with a real volume (at least one pixel thick on every axis) whose
+     * face textures pass the given test, e.g. "all opaque": a solid part that must stay visible at any distance.
+     */
+    private static boolean hasVolume(@NotNull Model stitchedModel, @Nullable Materials.Material material, @NotNull java.util.function.Predicate<List<String>> test) {
+        if (material == null) {
+            return false;
+        }
+
+        for (Element element : stitchedModel.elements()) {
+            float dx = element.to().x() - element.from().x();
+            float dy = element.to().y() - element.from().y();
+            float dz = element.to().z() - element.from().z();
+            if (Math.abs(dx) < 1 || Math.abs(dy) < 1 || Math.abs(dz) < 1 || element.faces().isEmpty()) {
+                continue;
+            }
+
+            List<String> textures = new ArrayList<>();
+            for (ElementFace face : element.faces().values()) {
+                String textureRef = face.texture();
+                textureRef = textureRef.startsWith("#") ? textureRef.substring(1) : textureRef;
+                textures.add(material.textures().getOrDefault(textureRef, textureRef));
+            }
+
+            if (test.test(textures)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the textures are all cutout and mostly covered (see DENSE_COVERAGE), like leaves.
+     */
+    private boolean isDense(@NotNull List<String> textures, @NotNull Map<String, ImageUtil.Transparency> textureTransparency) {
+        return !textures.isEmpty() && textures.stream().allMatch(texture ->
+                textureTransparency.get(texture) == ImageUtil.Transparency.CUTOUT
+                        && textureCoverage.getOrDefault(texture, 0f) >= DENSE_COVERAGE);
+    }
+
+    /**
      * Gets the Bedrock render method for a block from the most transparent texture across all of its states.
      * <p>
      * Bedrock requires every material instance of a block to use the same render method,
@@ -655,7 +737,7 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
      * @param textureTransparency the transparency of each non-opaque block texture
      * @return the render method
      */
-    private static String getRenderMethod(@NotNull Block block, @NotNull Map<BlockState, Model> stateModels, @NotNull Materials materials, @NotNull Map<String, ImageUtil.Transparency> textureTransparency) {
+    private static String getRenderMethod(@NotNull Block block, @NotNull Map<BlockState, Model> stateModels, @NotNull Materials materials, @NotNull Map<String, ImageUtil.Transparency> textureTransparency, boolean opaqueVolume, boolean denseVolume) {
         ImageUtil.Transparency transparency = ImageUtil.Transparency.OPAQUE;
         boolean occludes = true;
         boolean cross = false;
@@ -690,7 +772,17 @@ public class BlockPackModule extends PackModule<BlockPackModule> {
         }
 
         if (transparency == ImageUtil.Transparency.CUTOUT) {
-            return occludes ? "alpha_test_single_sided_to_opaque" : "alpha_test_single_sided"; // E.g. overlays, or plants and doors
+            // Bedrock does not draw alpha_test faces beyond half the render distance. That is fine for sparse cutout
+            // geometry (plants, doors, ladders: vanilla does the same), but a block whose states also contain a
+            // solid opaque volume would leave a hole in the ground or wall far away, e.g. a grass layer block whose
+            // overgrown states add a cutout blade card makes every state of that block vanish. Draw those opaque
+            // far away instead: the solid parts look the same, and the cutout parts show the colour bled into their
+            // transparent pixels (postProcess), like vanilla leaves.
+            // Porous volumes (leaves, bushes: mostly covered cutout textures on real volumes) look like vanilla leaves.
+            if (denseVolume && !occludes) {
+                return "alpha_test_to_opaque";
+            }
+            return occludes || opaqueVolume ? "alpha_test_single_sided_to_opaque" : "alpha_test_single_sided"; // E.g. overlays, or plants and doors
         }
 
         return cross ? "alpha_test_single_sided" : "opaque";

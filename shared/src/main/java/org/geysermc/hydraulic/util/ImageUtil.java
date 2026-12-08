@@ -70,6 +70,30 @@ public class ImageUtil {
         return transparent || semiTransparent > 0 ? Transparency.CUTOUT : Transparency.OPAQUE;
     }
 
+    /**
+     * The share of pixels that are not fully transparent, from 0 (invisible) to 1 (no holes).
+     *
+     * @param data the image data, EG a texture
+     * @return the coverage, 1 if the image can't be read
+     */
+    public static float coverage(@NotNull Writable data) {
+        BufferedImage image = read(data);
+        if (image == null || !image.getColorModel().hasAlpha() || image.getWidth() == 0 || image.getHeight() == 0) {
+            return 1;
+        }
+
+        int visible = 0;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                if ((image.getRGB(x, y) >>> 24) != 0) {
+                    visible++;
+                }
+            }
+        }
+
+        return visible / (float) (image.getWidth() * image.getHeight());
+    }
+
     public enum Transparency {
         /**
          * Every pixel is fully opaque.
@@ -110,6 +134,75 @@ public class ImageUtil {
         }
 
         return tinted;
+    }
+
+    /**
+     * Gives every fully transparent pixel the average colour of its nearest visible pixels, growing outwards one
+     * pixel per pass, and keeps its alpha at 0. The visible pixels are unchanged.
+     *
+     * @param image the image
+     * @return a new image with the colours bled, or a copy if no pixel is visible
+     */
+    @NotNull
+    public static BufferedImage bleedTransparent(@NotNull BufferedImage image) {
+        int width = image.getWidth();
+        int height = image.getHeight();
+        int[] argb = image.getRGB(0, 0, width, height, null, 0, width);
+        boolean[] known = new boolean[argb.length];
+        int unknown = 0;
+        for (int i = 0; i < argb.length; i++) {
+            known[i] = (argb[i] >>> 24) != 0;
+            if (!known[i]) {
+                unknown++;
+            }
+        }
+
+        if (unknown < argb.length) {
+            while (unknown > 0) {
+                boolean[] next = known.clone();
+                int[] result = argb.clone();
+                for (int y = 0; y < height; y++) {
+                    for (int x = 0; x < width; x++) {
+                        int i = y * width + x;
+                        if (known[i]) {
+                            continue;
+                        }
+
+                        int r = 0, g = 0, b = 0, n = 0;
+                        for (int oy = -1; oy <= 1; oy++) {
+                            for (int ox = -1; ox <= 1; ox++) {
+                                int nx = x + ox, ny = y + oy;
+                                if ((ox == 0 && oy == 0) || nx < 0 || ny < 0 || nx >= width || ny >= height) {
+                                    continue;
+                                }
+
+                                int j = ny * width + nx;
+                                if (!known[j]) {
+                                    continue;
+                                }
+
+                                r += (argb[j] >> 16) & 0xFF;
+                                g += (argb[j] >> 8) & 0xFF;
+                                b += argb[j] & 0xFF;
+                                n++;
+                            }
+                        }
+
+                        if (n > 0) {
+                            result[i] = ((r / n) << 16) | ((g / n) << 8) | (b / n); // alpha 0
+                            next[i] = true;
+                            unknown--;
+                        }
+                    }
+                }
+                argb = result;
+                known = next;
+            }
+        }
+
+        BufferedImage bled = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        bled.setRGB(0, 0, width, height, argb, 0, width);
+        return bled;
     }
 
     /**
